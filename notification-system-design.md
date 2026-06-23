@@ -1,21 +1,31 @@
 # Notification System Design
-# Notification System Design
 
 # Stage 1
 
-## REST APIs
+## REST API Design
 
 ### Get Notifications
 
-GET /api/notifications
+**Endpoint**
 
-Response:
+```http
+GET /api/notifications
+```
+
+**Headers**
+
+```http
+Content-Type: application/json
+```
+
+**Response**
 
 ```json
 {
   "notifications": [
     {
       "id": "1",
+      "studentId": 1042,
       "title": "TCS Hiring",
       "type": "Placement",
       "message": "TCS hiring drive started",
@@ -26,11 +36,17 @@ Response:
 }
 ```
 
+---
+
 ### Create Notification
 
-POST /api/notifications
+**Endpoint**
 
-Request:
+```http
+POST /api/notifications
+```
+
+**Request**
 
 ```json
 {
@@ -40,34 +56,97 @@ Request:
 }
 ```
 
+**Response**
+
+```json
+{
+  "success": true,
+  "message": "Notification created successfully"
+}
+```
+
+---
+
 ### Mark Notification as Read
 
+**Endpoint**
+
+```http
 PATCH /api/notifications/{id}/read
+```
+
+**Response**
+
+```json
+{
+  "success": true,
+  "message": "Notification marked as read"
+}
+```
+
+---
 
 ### Delete Notification
 
+**Endpoint**
+
+```http
 DELETE /api/notifications/{id}
+```
+
+**Response**
+
+```json
+{
+  "success": true,
+  "message": "Notification deleted successfully"
+}
+```
+
+---
+
+### Error Response
+
+```json
+{
+  "success": false,
+  "message": "Notification not found"
+}
+```
 
 ## Real-Time Notifications
 
-Use WebSocket or Socket.IO.
+Use **WebSocket / Socket.IO**.
 
-When a notification is created, the server emits an event to all connected students and the frontend displays the notification instantly without page refresh.
+Flow:
+
+1. Admin creates notification.
+2. Notification stored in database.
+3. Server emits event using Socket.IO.
+4. Connected students instantly receive notification.
+5. Frontend updates without page refresh.
+
+Benefits:
+
+* Real-time delivery
+* Better user experience
+* Reduced polling requests
 
 # Stage 2
 
 ## Database Choice
 
-MongoDB
+### MongoDB
 
 Reasons:
 
-- Flexible schema
-- High write throughput
-- Easy horizontal scaling
-- JSON document structure
+* Flexible schema
+* JSON document storage
+* High write throughput
+* Easy horizontal scaling
+* Suitable for notification systems
 
-Schema:
+### Notification Schema
 
 ```json
 {
@@ -81,68 +160,121 @@ Schema:
 }
 ```
 
+## Scaling Strategy
+
+As notification volume increases:
+
+* Shard data using studentId
+* Create indexes on studentId and isRead
+* Use read replicas
+* Archive old notifications
+
+Benefits:
+
+* Faster reads
+* Better scalability
+* Reduced database load
+
 # Stage 3
 
 ## Query Optimization
 
-Problem:
-
-The query performs a full table scan and becomes slow as records increase.
-
-Solution:
-
-```sql
-CREATE INDEX idx_notifications
-ON notifications(studentID, isRead, createdAt DESC);
-```
-
-Placement query:
+### Existing Query
 
 ```sql
 SELECT *
 FROM notifications
-WHERE type='Placement';
+WHERE studentID = 1042
+AND isRead = false
+ORDER BY createdAt ASC;
+```
+
+### Problem
+
+As the table grows to millions of rows, the database may perform a full table scan before filtering records.
+
+This causes:
+
+* Slow response time
+* High CPU usage
+* Increased database load
+
+### Solution
+
+Create a composite index:
+
+```sql
+CREATE INDEX idx_notifications
+ON notifications(studentID, isRead, createdAt);
+```
+
+### Benefits
+
+* Faster filtering by studentID
+* Faster lookup of unread notifications
+* Faster sorting by createdAt
+
+### Placement Notifications Query
+
+```sql
+SELECT *
+FROM notifications
+WHERE type = 'Placement';
 ```
 
 # Stage 4
 
 ## Caching Strategy
 
-Use Redis Cache.
+### Use Redis Cache
 
 Flow:
 
+```text
 Client
-↓
-Redis
-↓
+   ↓
+Redis Cache
+   ↓
 Database
+```
 
-Benefits:
+### Cache Key
 
-- Faster response
-- Reduced database load
-- Better scalability
+```text
+notifications:{studentId}
+```
 
-Tradeoffs:
+### Benefits
 
-- Additional memory usage
-- Cache invalidation complexity
+* Faster response time
+* Reduced database load
+* Improved scalability
+
+### Tradeoffs
+
+* Additional memory usage
+* Cache invalidation complexity
 
 # Stage 5
 
-## Scalability
+## Scalability Solution
 
-Use RabbitMQ or Kafka.
+### Problem
 
-Producer:
+Sending email, saving notifications, and pushing notifications sequentially for 50,000 students is slow and unreliable.
+
+### Solution
+
+Use Kafka or RabbitMQ.
+
+### Producer
 
 ```python
 for student in students:
     queue.publish(student)
 ```
 
-Worker:
+### Worker
 
 ```python
 while True:
@@ -153,15 +285,31 @@ while True:
     push_notification(student)
 ```
 
-Benefits:
+### Benefits
 
-- Parallel processing
-- Scalability
-- Reliability
+* Parallel processing
+* Retry mechanism
+* Fault tolerance
+* Scalability
+* Reliability
 
 # Stage 6
 
 ## Priority Queue Solution
+
+Priority is determined by:
+
+* Unread status
+* Notification type
+* Recency
+
+Example priorities:
+
+* Placement = 10
+* Result = 8
+* Event = 5
+
+### Java Implementation
 
 ```java
 import java.util.*;
@@ -179,10 +327,11 @@ class Notification {
 }
 
 public class Main {
+
     public static void main(String[] args) {
 
         PriorityQueue<Notification> pq =
-                new PriorityQueue<>((a, b) -> b.priority - a.priority);
+            new PriorityQueue<>((a, b) -> b.priority - a.priority);
 
         pq.add(new Notification("Placement", "TCS Hiring", 10));
         pq.add(new Notification("Result", "Mid Exam Result", 8));
@@ -194,4 +343,12 @@ public class Main {
         }
     }
 }
+```
+
+### Output
+
+```text
+Placement : TCS Hiring
+Result : Mid Exam Result
+Event : Tech Fest
 ```
